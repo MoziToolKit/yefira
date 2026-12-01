@@ -162,6 +162,76 @@ public class LevelCompat26 implements ILevelCompat {
             }
             return com.mozi1924.yefira.compat.blockentity.BlockEntitySerializer.serializeBanner(baseColor, patterns);
         }
+        if (be instanceof net.minecraft.world.level.block.entity.ShelfBlockEntity shelf) {
+            var items = shelf.getItems();
+            String[] slots = new String[3];
+            for (int i = 0; i < Math.min(3, items.size()); i++) {
+                net.minecraft.world.item.ItemStack stack = items.get(i);
+                if (stack == null || stack.isEmpty()) {
+                    continue;
+                }
+                var itemKey = net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(stack.getItem());
+                if (itemKey == null) {
+                    continue;
+                }
+                String itemId = itemKey.toString();
+                String path = itemKey.getPath();
+                String embeddedBe = null;
+                if (path.endsWith("_head") || path.endsWith("_skull")) {
+                    String kind = com.mozi1924.yefira.compat.blockentity.BlockEntitySerializer.resolveSkullKind(path);
+                    var resProfile = stack.get(net.minecraft.core.component.DataComponents.PROFILE);
+                    com.mojang.authlib.GameProfile profile = resProfile != null ? resProfile.partialProfile() : null;
+                    String pName = null;
+                    String pId = null;
+                    String skinBase64 = null;
+                    if (profile != null) {
+                        pName = profile.name();
+                        if (profile.id() != null) pId = profile.id().toString();
+                        var props = profile.properties();
+                        if (props != null) {
+                            var textures = props.get("textures");
+                            if (textures != null) {
+                                for (var p : textures) {
+                                    skinBase64 = p.value();
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    embeddedBe = com.mozi1924.yefira.compat.blockentity.BlockEntitySerializer.serializeSkull(kind, null, pName, pId, skinBase64);
+                } else if (path.endsWith("_banner")) {
+                    String baseColor = path.substring(0, path.length() - 7);
+                    java.util.List<String[]> patterns = new java.util.ArrayList<>();
+                    var layers = stack.get(net.minecraft.core.component.DataComponents.BANNER_PATTERNS);
+                    if (layers != null) {
+                        for (var layer : layers.layers()) {
+                            String pat = layer.pattern().unwrapKey()
+                                    .map(k -> k.identifier().getPath())
+                                    .orElseGet(() -> layer.pattern().getRegisteredName());
+                            patterns.add(new String[]{pat, layer.color().getName()});
+                        }
+                    }
+                    embeddedBe = com.mozi1924.yefira.compat.blockentity.BlockEntitySerializer.serializeBanner(baseColor, patterns);
+                } else if ("decorated_pot".equals(path)) {
+                    var dec = stack.get(net.minecraft.core.component.DataComponents.POT_DECORATIONS);
+                    if (dec != null) {
+                        embeddedBe = com.mozi1924.yefira.compat.blockentity.BlockEntitySerializer.serializeDecoratedPot(
+                                getItemKey(dec.back()),
+                                getItemKey(dec.left()),
+                                getItemKey(dec.right()),
+                                getItemKey(dec.front())
+                        );
+                    }
+                }
+                Integer dyedColor = null;
+                var dyed = stack.get(net.minecraft.core.component.DataComponents.DYED_COLOR);
+                if (dyed != null) {
+                    dyedColor = dyed.rgb();
+                }
+                slots[i] = com.mozi1924.yefira.compat.blockentity.BlockEntitySerializer.serializeFramedItem(itemId, embeddedBe, dyedColor);
+            }
+            return com.mozi1924.yefira.compat.blockentity.BlockEntitySerializer.serializeShelf(shelf.getAlignItemsToBottom(), slots);
+        }
         return null;
     }
 

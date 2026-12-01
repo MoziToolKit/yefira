@@ -4,7 +4,8 @@
 	"compatibilityLevel": "JAVA_${java_version}",
 	"refmap": "yefira-refmap.json",
 	"mixins": [
-		"LevelChunkMixin"
+		"LevelChunkMixin",
+		"ShelfBlockEntityMixin"
 	],
 	"injectors": {
 		"defaultRequire": 1

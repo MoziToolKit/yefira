@@ -49,6 +49,60 @@ public final class BlockEntitySerializer {
     }
 
     /**
+     * Serializes a single displayed item entry (`FramedItemData`) as JSON.
+     */
+    public static String serializeFramedItem(String itemId, String embeddedBlockEntityJson, Integer dyedColor) {
+        if (itemId == null || itemId.isEmpty() || "minecraft:air".equals(itemId)) {
+            return null;
+        }
+        StringBuilder sb = new StringBuilder(128);
+        sb.append("{\"item_id\":\"").append(escape(itemId)).append("\"");
+        if (embeddedBlockEntityJson != null && !embeddedBlockEntityJson.isEmpty()) {
+            sb.append(",\"block_entity\":").append(embeddedBlockEntityJson);
+        }
+        if (dyedColor != null) {
+            sb.append(",\"dyed_color\":").append(dyedColor & 0x00FFFFFF);
+        }
+        sb.append("}");
+        return sb.toString();
+    }
+
+    /**
+     * Serializes a 1.21.9+ / 26.2 Shelf block entity (`minecraft:shelf`) with up to 3 displayed item JSONs.
+     * Returns {@code null} when all 3 slots are empty.
+     */
+    public static String serializeShelf(boolean alignItemsToBottom, String[] itemJsons) {
+        if (itemJsons == null) {
+            return null;
+        }
+        boolean any = false;
+        for (int i = 0; i < Math.min(3, itemJsons.length); i++) {
+            if (itemJsons[i] != null && !itemJsons[i].isEmpty()) {
+                any = true;
+                break;
+            }
+        }
+        if (!any) {
+            return null;
+        }
+        StringBuilder sb = new StringBuilder(256);
+        sb.append("{\"id\":\"minecraft:shelf\",\"align_items_to_bottom\":")
+                .append(alignItemsToBottom)
+                .append(",\"items\":[");
+        for (int i = 0; i < 3; i++) {
+            if (i > 0) sb.append(",");
+            String entry = i < itemJsons.length ? itemJsons[i] : null;
+            if (entry != null && !entry.isEmpty()) {
+                sb.append(entry);
+            } else {
+                sb.append("null");
+            }
+        }
+        sb.append("]}");
+        return sb.toString();
+    }
+
+    /**
      * Serializes a Decorated Pot into canonical block entity JSON.
      * Sherds are normalized to pattern stems (e.g. "angler") and empty/brick sides serialize to null.
      */
