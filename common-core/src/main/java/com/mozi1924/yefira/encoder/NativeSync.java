@@ -242,6 +242,19 @@ public final class NativeSync {
     );
     public static native void nativeServerBroadcastPacket(long handle, byte[] data);
     public static native ServerEvent[] nativeServerPollEvents(long handle);
+    public static native String[] nativeServerGetSubscribedEntities(long handle);
+    public static native boolean nativeServerPublishBaselineStaticEntities(
+            long handle,
+            long clientId,
+            String[] uuids,
+            byte[][] nbtPayloads
+    );
+    public static native boolean nativeServerPushStaticEntityDelta(
+            long handle,
+            String[] upsertUuids,
+            byte[][] upsertNbtPayloads,
+            String[] removalUuids
+    );
 
     private NativeSync() {}
 }

@@ -157,6 +157,51 @@ public class LevelCompat1214 implements ILevelCompat {
         return null;
     }
 
+    @Override
+    public java.util.List<com.mozi1924.yefira.encoder.StaticEntitySnapshot> scanStaticEntities(
+            Level level,
+            com.mozi1924.yefira.selection.SelectionBox selection,
+            java.util.Set<String> subscribedEntityIds
+    ) {
+        if (level == null || selection == null || subscribedEntityIds == null || subscribedEntityIds.isEmpty()) {
+            return java.util.Collections.emptyList();
+        }
+        BlockPos min = selection.getMin();
+        BlockPos max = selection.getMax();
+        net.minecraft.world.phys.AABB box = new net.minecraft.world.phys.AABB(
+                min.getX(), min.getY(), min.getZ(),
+                max.getX() + 1.0, max.getY() + 1.0, max.getZ() + 1.0
+        );
+        java.util.List<net.minecraft.world.entity.Entity> entities = level.getEntities(
+                (net.minecraft.world.entity.Entity) null,
+                box,
+                entity -> {
+                    var key = net.minecraft.core.registries.BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType());
+                    return key != null && subscribedEntityIds.contains(key.toString());
+                }
+        );
+        if (entities.isEmpty()) {
+            return java.util.Collections.emptyList();
+        }
+        java.util.List<com.mozi1924.yefira.encoder.StaticEntitySnapshot> out = new java.util.ArrayList<>(entities.size());
+        for (net.minecraft.world.entity.Entity entity : entities) {
+            try {
+                var key = net.minecraft.core.registries.BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType());
+                String typeId = key != null ? key.toString() : "";
+                net.minecraft.nbt.CompoundTag tag = new net.minecraft.nbt.CompoundTag();
+                if (!entity.saveAsPassenger(tag)) {
+                    tag.putString("id", typeId);
+                    entity.saveWithoutId(tag);
+                }
+                java.io.ByteArrayOutputStream baos = new java.io.ByteArrayOutputStream(256);
+                net.minecraft.nbt.NbtIo.write(tag, new java.io.DataOutputStream(baos));
+                out.add(new com.mozi1924.yefira.encoder.StaticEntitySnapshot(entity.getStringUUID(), baos.toByteArray()));
+            } catch (Exception ignored) {
+            }
+        }
+        return out;
+    }
+
     private static String getItemKey(java.util.Optional<net.minecraft.world.item.Item> opt) {
         if (opt != null && opt.isPresent()) {
             net.minecraft.world.item.Item item = opt.get();

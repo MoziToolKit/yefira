@@ -9,6 +9,7 @@ import com.mozi1924.yefira.encoder.BlockChangeEntry;
 import com.mozi1924.yefira.encoder.CanonicalVoxelScanner;
 import com.mozi1924.yefira.encoder.EntityEntry;
 import com.mozi1924.yefira.encoder.NativeSync;
+import com.mozi1924.yefira.encoder.StaticEntitySnapshot;
 import com.mozi1924.yefira.selection.SelectionBox;
 import com.mozi1924.yefira.selection.SelectionManager;
 import net.minecraft.core.BlockPos;
@@ -51,6 +52,9 @@ public class WebSocketServerManager implements SelectionManager.SelectionChangeL
     private final Map<BlockPos, BlockChangeEntry> pendingDeltaChanges = new LinkedHashMap<>();
     private SelectionBox pendingDeltaSelection;
     private final Set<BlockPos> trackedEntityPositions = Collections.newSetFromMap(new ConcurrentHashMap<>());
+    private final Map<String, byte[]> trackedStaticEntities = new ConcurrentHashMap<>();
+    private int staticEntityPollTickCounter = 0;
+    private static final int STATIC_ENTITY_POLL_INTERVAL_TICKS = 4;
 
     public static WebSocketServerManager getInstance() {
         return INSTANCE;
@@ -499,22 +503,50 @@ public class WebSocketServerManager implements SelectionManager.SelectionChangeL
         streamingExecutor.submit(() -> streamBaseline(0L, level, selection));
     }
 
+    public Set<String> getSubscribedEntities() {
+        long handle = serverHandle;
+        if (handle == 0 || !isRunning()) {
+            return Collections.emptySet();
+        }
+        String[] raw = NativeSync.nativeServerGetSubscribedEntities(handle);
+        if (raw == null || raw.length == 0) {
+            return Collections.emptySet();
+        }
+        Set<String> set = new HashSet<>(raw.length);
+        for (String id : raw) {
+            if (id != null && !id.isEmpty()) {
+                set.add(id);
+            }
+        }
+        return set;
+    }
+
     public void streamBaseline(long clientId, Level level, SelectionBox selection) {
         if (serverHandle == 0 || !isRunning() || level == null || selection == null) {
             return;
         }
 
         try {
-            CompletableFuture<CanonicalVoxelScanner.BaselineScanResult> scanFuture = new CompletableFuture<>();
+            record CombinedBaselineScan(
+                    CanonicalVoxelScanner.BaselineScanResult voxels,
+                    List<StaticEntitySnapshot> staticEntities
+            ) {}
+
+            Set<String> subscribed = getSubscribedEntities();
+            CompletableFuture<CombinedBaselineScan> scanFuture = new CompletableFuture<>();
             boolean clientLevel = level.isClientSide();
             Runnable scanTask = () -> {
                 try {
                     String dimension = VersionCompat.level().getDimensionId(level);
-                    scanFuture.complete(CanonicalVoxelScanner.scanBaseline(
+                    CanonicalVoxelScanner.BaselineScanResult voxelScan = CanonicalVoxelScanner.scanBaseline(
                             level, selection, dimension,
                             () -> !isRunning(),
                             clientLevel ? CLIENT_SCAN_TIMEOUT_MILLIS : CanonicalVoxelScanner.DEFAULT_MAX_SCAN_MILLIS
-                    ));
+                    );
+                    List<StaticEntitySnapshot> staticEntities = subscribed.isEmpty()
+                            ? Collections.emptyList()
+                            : VersionCompat.level().scanStaticEntities(level, selection, subscribed);
+                    scanFuture.complete(new CombinedBaselineScan(voxelScan, staticEntities));
                 } catch (Throwable t) {
                     scanFuture.completeExceptionally(t);
                 }
@@ -526,10 +558,11 @@ public class WebSocketServerManager implements SelectionManager.SelectionChangeL
                 ServerThread.executeChecked(scanTask);
             }
 
-            CanonicalVoxelScanner.BaselineScanResult scan = scanFuture.get(BASELINE_SCAN_TIMEOUT_SECONDS, TimeUnit.SECONDS);
-            if (scan == null || !isRunning()) {
+            CombinedBaselineScan combined = scanFuture.get(BASELINE_SCAN_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+            if (combined == null || combined.voxels() == null || !isRunning()) {
                 return;
             }
+            CanonicalVoxelScanner.BaselineScanResult scan = combined.voxels();
 
             int numEntities = scan.entities != null ? scan.entities.size() : 0;
             int[] entityCoords = new int[numEntities * 3];
@@ -555,8 +588,98 @@ public class WebSocketServerManager implements SelectionManager.SelectionChangeL
                     entityCoords,
                     entityJsons
             );
+
+            List<StaticEntitySnapshot> staticEntities = combined.staticEntities();
+            if (!subscribed.isEmpty()) {
+                int numStatic = staticEntities != null ? staticEntities.size() : 0;
+                String[] staticUuids = new String[numStatic];
+                byte[][] staticNbts = new byte[numStatic][];
+                Map<String, byte[]> nextTracked = new HashMap<>(numStatic);
+                for (int i = 0; i < numStatic; i++) {
+                    StaticEntitySnapshot snap = staticEntities.get(i);
+                    staticUuids[i] = snap.uuid();
+                    staticNbts[i] = snap.nbtBytes();
+                    nextTracked.put(snap.uuid(), snap.nbtBytes());
+                }
+                NativeSync.nativeServerPublishBaselineStaticEntities(
+                        serverHandle,
+                        clientId,
+                        staticUuids,
+                        staticNbts
+                );
+                trackedStaticEntities.clear();
+                trackedStaticEntities.putAll(nextTracked);
+            }
         } catch (Exception e) {
             Yefira.LOGGER.error("Failed to stream baseline for client " + clientId, e);
+        }
+    }
+
+    /**
+     * Periodically polls subscribed static entities inside the active selection on the server tick
+     * and pushes incremental upserts / removals to connected clients.
+     */
+    public void pollStaticEntityDeltas() {
+        long handle = serverHandle;
+        if (handle == 0 || !isRunning() || getConnectedCount() == 0) {
+            return;
+        }
+        if (++staticEntityPollTickCounter < STATIC_ENTITY_POLL_INTERVAL_TICKS) {
+            return;
+        }
+        staticEntityPollTickCounter = 0;
+
+        Set<String> subscribed = getSubscribedEntities();
+        if (subscribed.isEmpty()) {
+            trackedStaticEntities.clear();
+            return;
+        }
+
+        SelectionManager selMgr = SelectionManager.getInstance();
+        SelectionBox selection = selMgr.getCurrentSelection();
+        Level level = selMgr.getCurrentLevel();
+        if (selection == null || level == null || level.isClientSide()) {
+            return;
+        }
+
+        try {
+            List<StaticEntitySnapshot> current = VersionCompat.level().scanStaticEntities(level, selection, subscribed);
+            List<String> upsertUuids = new ArrayList<>();
+            List<byte[]> upsertNbts = new ArrayList<>();
+            Set<String> seenUuids = new HashSet<>(current.size());
+
+            for (StaticEntitySnapshot snap : current) {
+                String uuid = snap.uuid();
+                byte[] nbt = snap.nbtBytes();
+                seenUuids.add(uuid);
+                byte[] prev = trackedStaticEntities.get(uuid);
+                if (prev == null || !Arrays.equals(prev, nbt)) {
+                    upsertUuids.add(uuid);
+                    upsertNbts.add(nbt);
+                    trackedStaticEntities.put(uuid, nbt);
+                }
+            }
+
+            List<String> removalUuids = new ArrayList<>();
+            Iterator<Map.Entry<String, byte[]>> it = trackedStaticEntities.entrySet().iterator();
+            while (it.hasNext()) {
+                Map.Entry<String, byte[]> entry = it.next();
+                if (!seenUuids.contains(entry.getKey())) {
+                    removalUuids.add(entry.getKey());
+                    it.remove();
+                }
+            }
+
+            if (!upsertUuids.isEmpty() || !removalUuids.isEmpty()) {
+                NativeSync.nativeServerPushStaticEntityDelta(
+                        handle,
+                        upsertUuids.toArray(new String[0]),
+                        upsertNbts.toArray(new byte[0][]),
+                        removalUuids.toArray(new String[0])
+                );
+            }
+        } catch (Exception e) {
+            Yefira.LOGGER.error("Error polling static entity deltas", e);
         }
     }
 
@@ -670,6 +793,7 @@ public class WebSocketServerManager implements SelectionManager.SelectionChangeL
             pendingDeltaSelection = null;
         }
         trackedEntityPositions.clear();
+        trackedStaticEntities.clear();
     }
 
     private static boolean sameBounds(SelectionBox a, SelectionBox b) {

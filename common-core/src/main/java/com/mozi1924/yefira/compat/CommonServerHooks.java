@@ -29,7 +29,9 @@ public final class CommonServerHooks {
      */
     public static void onServerTick(MinecraftServer server) {
         processCommandFile(server);
-        WebSocketServerManager.getInstance().flushQueuedDeltaUpdates();
+        WebSocketServerManager manager = WebSocketServerManager.getInstance();
+        manager.flushQueuedDeltaUpdates();
+        manager.pollStaticEntityDeltas();
         GhostAnchorManager.tick(server);
     }
 

@@ -59,4 +59,17 @@ public interface ILevelCompat {
         return null;
     }
 
+    /**
+     * Scans non-block static entities inside {@code selection} whose registry type ID is in
+     * {@code subscribedEntityIds}, returning their UUID and raw Minecraft NBT bytes
+     * ({@code NbtIo.write} format) for native Rust decoding.
+     */
+    default java.util.List<com.mozi1924.yefira.encoder.StaticEntitySnapshot> scanStaticEntities(
+            Level level,
+            com.mozi1924.yefira.selection.SelectionBox selection,
+            java.util.Set<String> subscribedEntityIds
+    ) {
+        return java.util.Collections.emptyList();
+    }
+
 }

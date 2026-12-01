@@ -11,8 +11,8 @@
 ### 多工作区协同拓扑 (Three-Pillar Architecture)
 | 工作区路径 | 角色 | 职责边界 |
 | :--- | :--- | :--- |
-| **`../yefira`** | **实时协同服务端模组 (当前工作区)** | 负责 Minecraft 服务端权威 3D 体素扫描 (`CanonicalVoxelScanner`)、方块实体载荷序列化 (`BlockEntitySerializer`：饰纹陶罐、旗帜、头颅)、选区管理与游戏事件桥接；通过 `NativeSync` (JNI) 驱动基于句柄表生命周期保护的 Rust 原生 `LiveSyncServer`，完成 Protocol v4 (`0x04`) WebSocket 通信、xxHash64 SSOT 校验与基线/增量流式推送（支持 1.20.1 ~ 26.2 多版本）。 |
-| **`../libmozitoolkit`** | **Rust 核心引擎 (`libmtk`)** | 通过 `mtk-jni` 与 `mtk-sync` 为 Yefira 提供原生服务端核心 (`LiveSyncServer`)、握手决策 (`decide_handshake`) 与 Protocol v4 (`0x04`) 编解码；为 MoziToolKit 提供增量网格化 (`DeltaMesher`) 与双通道图集重映射。 |
+| **`../yefira`** | **实时协同服务端模组 (当前工作区)** | 负责 Minecraft 服务端权威 3D 体素扫描 (`CanonicalVoxelScanner`)、方块实体载荷序列化 (`BlockEntitySerializer`：饰纹陶罐、旗帜、头颅)、选区静态实体原始 NBT 扫描 (`ILevelCompat.scanStaticEntities`)、选区管理与游戏事件桥接；通过 `NativeSync` (JNI) 驱动基于句柄表生命周期保护的 Rust 原生 `LiveSyncServer`，完成 Protocol v5 (`0x05`) WebSocket 通信、xxHash64 SSOT 校验与基线/增量流式推送（支持 1.20.1 ~ 26.2 多版本）。 |
+| **`../libmozitoolkit`** | **Rust 核心引擎 (`libmtk`)** | 通过 `mtk-jni` 与 `mtk-sync` 为 Yefira 提供原生服务端核心 (`LiveSyncServer`)、握手决策 (`decide_handshake`) 与 Protocol v5 (`0x05`) 编解码；为 MoziToolKit 提供增量网格化 (`DeltaMesher`) 与双通道图集重映射。 |
 | **`../MoziToolKit`** | **DCC 插件前端 (Blender Addon)** | 提供 3D 视图交互面板、伴生点云网格装配、选区射线交互与操作符事件响应。 |
 
 ---
@@ -23,9 +23,9 @@
 - 世界体素状态、选区边界（SelectionBox）有效性、区块加载状态与变化检测**以 Minecraft 服务端为唯一事实源**。
 - 采用 `CanonicalVoxelScanner`、`BlockEntitySerializer` 与 `NativeSync`（调用 Rust 原生 `xxHash64`）进行 3D 空间扫描、方块实体 JSON 规范化与哈希指纹计算，确保客户端与服务端的体素及方块实体状态具备自愈校验能力。
 
-### 规则 2：协议对齐原则 (Protocol v4 Compliance)
-- 所有 WebSocket 帧调度、握手流程（`HELLO` / `WELCOME`）、二进制体素基线/增量与稀疏方块实体流（`0x11` `BaselineBlockEntities` / `0x12` `DeltaBlockEntity`）必须严格对齐 **Live Sync Protocol v4 (`0x04`)**（基于 [MTK 2.0 Live Sync 协议与架构设计规范](../MoziToolKit/docs/live_sync/live_sync_protocol.md)；连续视觉实体操作码 `0x13` / `0x14` 已从 2.0 主线移除）。
-- `NativeSync.java` 的 JNI 方法签名、事件码（`EVENT_CLIENT_CONNECTED`..`EVENT_WARNING`）与 `WebSocketIntegrationTest.java` 的线协议常量（`PROTOCOL_VERSION = 0x04`）必须与 `../libmozitoolkit/bindings/mtk-jni/` 和 `../libmozitoolkit/crates/mtk-sync/` 保持严格同步；严禁在未同步更新协议规范及各端实现的情况下擅自变动数据包格式与操作码。
+### 规则 2：协议对齐原则 (Protocol v5 Compliance)
+- 所有 WebSocket 帧调度、握手流程（`HELLO` / `WELCOME`，含 `supported_entities` 订阅协商）、二进制体素基线/增量、稀疏方块实体流（`0x11` `BaselineBlockEntities` / `0x12` `DeltaBlockEntity`）与静态实体流（`0x13` `BaselineStaticEntities` / `0x14` `DeltaStaticEntities`）必须严格对齐 **Live Sync Protocol v5 (`0x05`)**。
+- `NativeSync.java` 的 JNI 方法签名、事件码（`EVENT_CLIENT_CONNECTED`..`EVENT_WARNING`）与 `WebSocketIntegrationTest.java` 的线协议常量（`PROTOCOL_VERSION = 0x05`）必须与 `../libmozitoolkit/bindings/mtk-jni/` 和 `../libmozitoolkit/crates/mtk-sync/` 保持严格同步；严禁在未同步更新协议规范及各端实现的情况下擅自变动数据包格式与操作码。
 
 ### 规则 3：跨版本解耦与架构分代隔离 (Multi-Version Separation)
 - **纯核心层共享**：`common-core` 必须保持无具体版本依赖，所有通用通信管理（`network/`）、选区几何数学（`selection/`）、配置项（`config/`）、Native JNI 桥接与状态序列化（`encoder/`）均在此实现。
