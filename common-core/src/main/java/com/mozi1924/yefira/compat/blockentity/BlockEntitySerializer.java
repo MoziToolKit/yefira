@@ -53,6 +53,7 @@ public final class BlockEntitySerializer {
      */
     public static String serializeFramedItem(
             String itemId,
+            String itemModelOverride,
             java.util.Map<String, String> blockStateProperties,
             String embeddedBlockEntityJson,
             Integer dyedColor
@@ -62,6 +63,9 @@ public final class BlockEntitySerializer {
         }
         StringBuilder sb = new StringBuilder(128);
         sb.append("{\"item_id\":\"").append(escape(itemId)).append("\"");
+        if (itemModelOverride != null && !itemModelOverride.isEmpty() && !itemModelOverride.equals(itemId)) {
+            sb.append(",\"item_model\":\"").append(escape(itemModelOverride)).append("\"");
+        }
         if (blockStateProperties != null && !blockStateProperties.isEmpty()) {
             sb.append(",\"block_state_properties\":{");
             boolean first = true;
