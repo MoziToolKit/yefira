@@ -51,12 +51,29 @@ public final class BlockEntitySerializer {
     /**
      * Serializes a single displayed item entry (`FramedItemData`) as JSON.
      */
-    public static String serializeFramedItem(String itemId, String embeddedBlockEntityJson, Integer dyedColor) {
+    public static String serializeFramedItem(
+            String itemId,
+            java.util.Map<String, String> blockStateProperties,
+            String embeddedBlockEntityJson,
+            Integer dyedColor
+    ) {
         if (itemId == null || itemId.isEmpty() || "minecraft:air".equals(itemId)) {
             return null;
         }
         StringBuilder sb = new StringBuilder(128);
         sb.append("{\"item_id\":\"").append(escape(itemId)).append("\"");
+        if (blockStateProperties != null && !blockStateProperties.isEmpty()) {
+            sb.append(",\"block_state_properties\":{");
+            boolean first = true;
+            for (var entry : blockStateProperties.entrySet()) {
+                if (entry.getKey() == null || entry.getValue() == null) continue;
+                if (!first) sb.append(",");
+                sb.append("\"").append(escape(entry.getKey())).append("\":\"")
+                        .append(escape(entry.getValue())).append("\"");
+                first = false;
+            }
+            sb.append("}");
+        }
         if (embeddedBlockEntityJson != null && !embeddedBlockEntityJson.isEmpty()) {
             sb.append(",\"block_entity\":").append(embeddedBlockEntityJson);
         }

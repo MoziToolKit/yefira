@@ -228,7 +228,12 @@ public class LevelCompat26 implements ILevelCompat {
                 if (dyed != null) {
                     dyedColor = dyed.rgb();
                 }
-                slots[i] = com.mozi1924.yefira.compat.blockentity.BlockEntitySerializer.serializeFramedItem(itemId, embeddedBe, dyedColor);
+                java.util.Map<String, String> blockStateProps = null;
+                var bsComp = stack.get(net.minecraft.core.component.DataComponents.BLOCK_STATE);
+                if (bsComp != null && !bsComp.isEmpty()) {
+                    blockStateProps = bsComp.properties();
+                }
+                slots[i] = com.mozi1924.yefira.compat.blockentity.BlockEntitySerializer.serializeFramedItem(itemId, blockStateProps, embeddedBe, dyedColor);
             }
             return com.mozi1924.yefira.compat.blockentity.BlockEntitySerializer.serializeShelf(shelf.getAlignItemsToBottom(), slots);
         }
