@@ -72,6 +72,26 @@ public interface ILevelCompat {
         return java.util.Collections.emptyList();
     }
 
+    /** Total pixel count ({@code 128 * 128 = 16,384}) of a vanilla filled map. */
+    int MAP_PIXEL_COUNT = 16384;
+
+    /**
+     * Computes a zero-allocation 64-bit fingerprint for a raw 128x128 vanilla MapColor byte array.
+     * Returns {@code 0L} if {@code colors} is null or has an invalid length; valid hashes are
+     * guaranteed non-zero.
+     */
+    static long hashMapColors(byte[] colors) {
+        if (colors == null || colors.length != MAP_PIXEL_COUNT) {
+            return 0L;
+        }
+        long h = 0xcbf29ce484222325L;
+        for (int i = 0; i < MAP_PIXEL_COUNT; i++) {
+            h ^= (colors[i] & 0xFFL);
+            h *= 0x100000001b3L;
+        }
+        return h == 0L ? 1L : h;
+    }
+
     /**
      * Reads the raw 128x128 (16,384-byte) vanilla MapColor index array for {@code mapId}
      * from the active {@link Level} (works on both {@code ServerLevel} and {@code ClientLevel}),
@@ -79,6 +99,14 @@ public interface ILevelCompat {
      */
     default byte[] getFilledMapColors(Level level, int mapId) {
         return null;
+    }
+
+    /**
+     * Computes a zero-allocation 64-bit fingerprint directly over the loaded map's color array
+     * without cloning, or returns {@code 0L} if the map is not loaded in memory.
+     */
+    default long getFilledMapColorsHash(Level level, int mapId) {
+        return hashMapColors(getFilledMapColors(level, mapId));
     }
 
 }

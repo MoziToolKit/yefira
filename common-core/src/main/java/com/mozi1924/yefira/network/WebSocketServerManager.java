@@ -53,6 +53,7 @@ public class WebSocketServerManager implements SelectionManager.SelectionChangeL
     private SelectionBox pendingDeltaSelection;
     private final Set<BlockPos> trackedEntityPositions = Collections.newSetFromMap(new ConcurrentHashMap<>());
     private final Map<String, byte[]> trackedStaticEntities = new ConcurrentHashMap<>();
+    private final Map<Integer, Long> trackedMapHashes = new ConcurrentHashMap<>();
     private int staticEntityPollTickCounter = 0;
     private static final int STATIC_ENTITY_POLL_INTERVAL_TICKS = 4;
 
@@ -643,6 +644,7 @@ public class WebSocketServerManager implements SelectionManager.SelectionChangeL
         Set<String> subscribed = getSubscribedEntities();
         if (subscribed.isEmpty()) {
             trackedStaticEntities.clear();
+            trackedMapHashes.clear();
             return;
         }
 
@@ -704,15 +706,43 @@ public class WebSocketServerManager implements SelectionManager.SelectionChangeL
             return;
         }
         try {
+            boolean isBroadcast = clientId <= 0L;
+            if (isBroadcast && !trackedMapHashes.isEmpty()) {
+                Set<Integer> activeIds = new HashSet<>(refMapIds.length);
+                for (int id : refMapIds) {
+                    activeIds.add(id);
+                }
+                trackedMapHashes.keySet().retainAll(activeIds);
+            }
+
             int[] ids = new int[refMapIds.length];
             byte[][] payloads = new byte[refMapIds.length][];
             int count = 0;
             for (int mapId : refMapIds) {
-                byte[] colors = VersionCompat.level().getFilledMapColors(level, mapId);
-                if (colors != null && colors.length == 16384) {
-                    ids[count] = mapId;
-                    payloads[count] = colors;
-                    count++;
+                if (isBroadcast) {
+                    // Zero-allocation hash check on the game thread before cloning 16 KB or crossing JNI.
+                    long hash = VersionCompat.level().getFilledMapColorsHash(level, mapId);
+                    if (hash == 0L || Long.valueOf(hash).equals(trackedMapHashes.get(mapId))) {
+                        continue;
+                    }
+                    byte[] colors = VersionCompat.level().getFilledMapColors(level, mapId);
+                    if (colors != null && colors.length == com.mozi1924.yefira.compat.ILevelCompat.MAP_PIXEL_COUNT) {
+                        trackedMapHashes.put(mapId, hash);
+                        ids[count] = mapId;
+                        payloads[count] = colors;
+                        count++;
+                    }
+                } else {
+                    byte[] colors = VersionCompat.level().getFilledMapColors(level, mapId);
+                    if (colors != null && colors.length == com.mozi1924.yefira.compat.ILevelCompat.MAP_PIXEL_COUNT) {
+                        long hash = com.mozi1924.yefira.compat.ILevelCompat.hashMapColors(colors);
+                        if (hash != 0L) {
+                            trackedMapHashes.put(mapId, hash);
+                        }
+                        ids[count] = mapId;
+                        payloads[count] = colors;
+                        count++;
+                    }
                 }
             }
             if (count > 0) {
@@ -836,6 +866,7 @@ public class WebSocketServerManager implements SelectionManager.SelectionChangeL
         }
         trackedEntityPositions.clear();
         trackedStaticEntities.clear();
+        trackedMapHashes.clear();
     }
 
     private static boolean sameBounds(SelectionBox a, SelectionBox b) {

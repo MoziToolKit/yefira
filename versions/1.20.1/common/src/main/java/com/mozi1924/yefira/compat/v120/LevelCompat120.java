@@ -208,10 +208,20 @@ public class LevelCompat120 implements ILevelCompat {
         }
         net.minecraft.world.level.saveddata.maps.MapItemSavedData data =
                 level.getMapData("map_" + mapId);
-        if (data == null || data.colors == null || data.colors.length != 16384) {
+        if (data == null || data.colors == null || data.colors.length != MAP_PIXEL_COUNT) {
             return null;
         }
         return data.colors.clone();
+    }
+
+    @Override
+    public long getFilledMapColorsHash(Level level, int mapId) {
+        if (level == null) {
+            return 0L;
+        }
+        net.minecraft.world.level.saveddata.maps.MapItemSavedData data =
+                level.getMapData("map_" + mapId);
+        return data == null ? 0L : ILevelCompat.hashMapColors(data.colors);
     }
 
     private static String getItemKey(net.minecraft.world.item.Item item) {
