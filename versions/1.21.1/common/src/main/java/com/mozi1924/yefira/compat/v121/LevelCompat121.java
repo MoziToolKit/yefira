@@ -93,68 +93,26 @@ public class LevelCompat121 implements ILevelCompat {
     }
 
     @Override
-    public String serializeBlockEntityJson(net.minecraft.world.level.block.entity.BlockEntity be) {
-        if (be instanceof net.minecraft.world.level.block.entity.DecoratedPotBlockEntity pot) {
-            net.minecraft.world.level.block.entity.PotDecorations dec = pot.getDecorations();
-            return com.mozi1924.yefira.compat.blockentity.BlockEntitySerializer.serializeDecoratedPot(
-                    getItemKey(dec.back()),
-                    getItemKey(dec.left()),
-                    getItemKey(dec.right()),
-                    getItemKey(dec.front())
-            );
+    public byte[] serializeBlockEntityNbt(
+            Level level,
+            net.minecraft.world.level.block.entity.BlockEntity be,
+            java.util.Set<String> subscribedBlockEntityIds
+    ) {
+        if (level == null || be == null || subscribedBlockEntityIds == null || subscribedBlockEntityIds.isEmpty()) {
+            return null;
         }
-        if (be instanceof net.minecraft.world.level.block.entity.SkullBlockEntity skull) {
-            String path = net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(be.getBlockState().getBlock()).getPath();
-            String kind = com.mozi1924.yefira.compat.blockentity.BlockEntitySerializer.resolveSkullKind(path);
-            Integer rot = null;
-            if (be.getBlockState().hasProperty(net.minecraft.world.level.block.state.properties.BlockStateProperties.ROTATION_16)) {
-                rot = be.getBlockState().getValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.ROTATION_16);
-            }
-            net.minecraft.world.item.component.ResolvableProfile resProfile = skull.getOwnerProfile();
-            com.mojang.authlib.GameProfile profile = resProfile != null ? resProfile.gameProfile() : null;
-            String name = null;
-            String id = null;
-            String skinBase64 = null;
-            if (profile != null) {
-                name = profile.getName();
-                if (profile.getId() != null) {
-                    id = profile.getId().toString();
-                }
-                var props = profile.getProperties();
-                if (props != null) {
-                    var textures = props.get("textures");
-                    if (textures != null && !textures.isEmpty()) {
-                        for (var p : textures) {
-                            skinBase64 = p.value();
-                            break;
-                        }
-                    }
-                }
-            }
-            return com.mozi1924.yefira.compat.blockentity.BlockEntitySerializer.serializeSkull(
-                    kind,
-                    rot,
-                    name,
-                    id,
-                    skinBase64
-            );
+        var key = net.minecraft.core.registries.BuiltInRegistries.BLOCK_ENTITY_TYPE.getKey(be.getType());
+        if (key == null || !subscribedBlockEntityIds.contains(key.toString())) {
+            return null;
         }
-        if (be instanceof net.minecraft.world.level.block.entity.BannerBlockEntity banner) {
-            String baseColor = banner.getBaseColor() != null ? banner.getBaseColor().getName() : "white";
-            java.util.List<String[]> patterns = new java.util.ArrayList<>();
-            var layers = banner.getPatterns();
-            if (layers != null) {
-                for (var layer : layers.layers()) {
-                    String pat = layer.pattern().unwrapKey()
-                            .map(k -> k.location().getPath())
-                            .orElseGet(() -> layer.pattern().getRegisteredName());
-                    String col = layer.color().getName();
-                    patterns.add(new String[]{pat, col});
-                }
-            }
-            return com.mozi1924.yefira.compat.blockentity.BlockEntitySerializer.serializeBanner(baseColor, patterns);
+        try {
+            net.minecraft.nbt.CompoundTag tag = be.saveWithId(level.registryAccess());
+            java.io.ByteArrayOutputStream baos = new java.io.ByteArrayOutputStream(256);
+            net.minecraft.nbt.NbtIo.write(tag, new java.io.DataOutputStream(baos));
+            return baos.toByteArray();
+        } catch (Exception ignored) {
+            return null;
         }
-        return null;
     }
 
     @Override
@@ -225,13 +183,4 @@ public class LevelCompat121 implements ILevelCompat {
         return data == null ? 0L : ILevelCompat.hashMapColors(data.colors);
     }
 
-    private static String getItemKey(java.util.Optional<net.minecraft.world.item.Item> opt) {
-        if (opt != null && opt.isPresent()) {
-            net.minecraft.world.item.Item item = opt.get();
-            if (item != net.minecraft.world.item.Items.AIR && item != net.minecraft.world.item.Items.BRICK) {
-                return net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(item).toString();
-            }
-        }
-        return "";
-    }
 }

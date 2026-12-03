@@ -507,6 +507,24 @@ public class WebSocketServerManager implements SelectionManager.SelectionChangeL
         return set;
     }
 
+    public Set<String> getSubscribedBlockEntities() {
+        long handle = serverHandle;
+        if (handle == 0 || !isRunning()) {
+            return Collections.emptySet();
+        }
+        String[] raw = NativeSync.nativeServerGetSubscribedBlockEntities(handle);
+        if (raw == null || raw.length == 0) {
+            return Collections.emptySet();
+        }
+        Set<String> set = new HashSet<>(raw.length);
+        for (String id : raw) {
+            if (id != null && !id.isEmpty()) {
+                set.add(id);
+            }
+        }
+        return set;
+    }
+
     public void streamBaseline(long clientId, Level level, SelectionBox selection) {
         baselineAndDeltaStreamer.streamBaseline(
                 serverHandle,
@@ -514,6 +532,7 @@ public class WebSocketServerManager implements SelectionManager.SelectionChangeL
                 level,
                 selection,
                 getSubscribedEntities(),
+                getSubscribedBlockEntities(),
                 staticEntitySyncTracker,
                 this::isRunning
         );

@@ -186,6 +186,17 @@ public class CanonicalVoxelScanner {
             java.util.function.BooleanSupplier cancelled,
             long maxDurationMillis
     ) {
+        return scanBaseline(level, box, dimension, cancelled, maxDurationMillis, Collections.emptySet());
+    }
+
+    public static BaselineScanResult scanBaseline(
+            Level level,
+            SelectionBox box,
+            String dimension,
+            java.util.function.BooleanSupplier cancelled,
+            long maxDurationMillis,
+            Set<String> subscribedBlockEntityIds
+    ) {
         long scanStartNanos = System.nanoTime();
         long maxScanNanos = maxDurationMillis > 0
                 ? TimeUnit.MILLISECONDS.toNanos(maxDurationMillis)
@@ -235,29 +246,31 @@ public class CanonicalVoxelScanner {
             }
         }
 
-        // Pre-fetch block entities across selection bounding box for sparse verification
+        // Pre-fetch subscribed block entities across selection bounding box as raw NBT
         List<EntityEntry> entities = new ArrayList<>();
-        try {
-            com.mozi1924.yefira.compat.ILevelCompat levelCompat = com.mozi1924.yefira.compat.VersionCompat.level();
-            for (int cz = 0; cz < chunksD; cz++) {
-                for (int cx = 0; cx < chunksW; cx++) {
-                    LevelChunk chunk = chunkGrid[cx][cz];
-                    if (chunk == null) continue;
-                    for (Map.Entry<BlockPos, net.minecraft.world.level.block.entity.BlockEntity> entry : chunk.getBlockEntities().entrySet()) {
-                        BlockPos p = entry.getKey();
-                        if (box.contains(p)) {
-                            String json = levelCompat.serializeBlockEntityJson(entry.getValue());
-                            if (json != null && !json.isEmpty()) {
-                                int rx = p.getX() - minX;
-                                int ry = p.getY() - minY;
-                                int relZ = p.getZ() - minZ;
-                                entities.add(new EntityEntry(rx, ry, relZ, json));
+        if (subscribedBlockEntityIds != null && !subscribedBlockEntityIds.isEmpty()) {
+            try {
+                com.mozi1924.yefira.compat.ILevelCompat levelCompat = com.mozi1924.yefira.compat.VersionCompat.level();
+                for (int cz = 0; cz < chunksD; cz++) {
+                    for (int cx = 0; cx < chunksW; cx++) {
+                        LevelChunk chunk = chunkGrid[cx][cz];
+                        if (chunk == null) continue;
+                        for (Map.Entry<BlockPos, net.minecraft.world.level.block.entity.BlockEntity> entry : chunk.getBlockEntities().entrySet()) {
+                            BlockPos p = entry.getKey();
+                            if (box.contains(p)) {
+                                byte[] nbt = levelCompat.serializeBlockEntityNbt(level, entry.getValue(), subscribedBlockEntityIds);
+                                if (nbt != null && nbt.length > 0) {
+                                    int rx = p.getX() - minX;
+                                    int ry = p.getY() - minY;
+                                    int relZ = p.getZ() - minZ;
+                                    entities.add(new EntityEntry(rx, ry, relZ, nbt));
+                                }
                             }
                         }
                     }
                 }
+            } catch (Throwable ignored) {
             }
-        } catch (Throwable ignored) {
         }
 
         Map<Long, String[]> sectionBiomesCache = new HashMap<>();

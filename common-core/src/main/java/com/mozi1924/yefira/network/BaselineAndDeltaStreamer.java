@@ -41,6 +41,7 @@ final class BaselineAndDeltaStreamer {
             Level level,
             SelectionBox selection,
             Set<String> subscribed,
+            Set<String> subscribedBlockEntities,
             StaticEntitySyncTracker staticTracker,
             BooleanSupplier isRunning
     ) {
@@ -62,7 +63,8 @@ final class BaselineAndDeltaStreamer {
                     CanonicalVoxelScanner.BaselineScanResult voxelScan = CanonicalVoxelScanner.scanBaseline(
                             level, selection, dimension,
                             () -> !isRunning.getAsBoolean(),
-                            clientLevel ? CLIENT_SCAN_TIMEOUT_MILLIS : CanonicalVoxelScanner.DEFAULT_MAX_SCAN_MILLIS
+                            clientLevel ? CLIENT_SCAN_TIMEOUT_MILLIS : CanonicalVoxelScanner.DEFAULT_MAX_SCAN_MILLIS,
+                            subscribedBlockEntities
                     );
                     List<StaticEntitySnapshot> staticEntities = subscribed.isEmpty()
                             ? Collections.emptyList()
@@ -87,13 +89,13 @@ final class BaselineAndDeltaStreamer {
 
             int numEntities = scan.entities != null ? scan.entities.size() : 0;
             int[] entityCoords = new int[numEntities * 3];
-            String[] entityJsons = new String[numEntities];
+            byte[][] entityPayloads = new byte[numEntities][];
             for (int i = 0; i < numEntities; i++) {
                 EntityEntry ee = scan.entities.get(i);
                 entityCoords[i * 3] = ee.relX();
                 entityCoords[i * 3 + 1] = ee.relY();
                 entityCoords[i * 3 + 2] = ee.relZ();
-                entityJsons[i] = ee.getJson();
+                entityPayloads[i] = ee.payload();
             }
 
             NativeSync.nativeServerSubmitBaseline(
@@ -107,7 +109,7 @@ final class BaselineAndDeltaStreamer {
                     scan.biomeIndices,
                     scan.biomePalette.toArray(new String[0]),
                     entityCoords,
-                    entityJsons
+                    entityPayloads
             );
 
             if (!subscribed.isEmpty()) {
@@ -173,26 +175,36 @@ final class BaselineAndDeltaStreamer {
 
             Level currentLevel = SelectionManager.getInstance().getCurrentLevel();
             List<Integer> entityCoordsList = new ArrayList<>();
-            List<String> entityJsonsList = new ArrayList<>();
+            List<byte[]> entityPayloadsList = new ArrayList<>();
 
             if (currentLevel != null) {
+                String[] rawSubscribedBe = NativeSync.nativeServerGetSubscribedBlockEntities(handle);
+                Set<String> subscribedBlockEntities = Collections.emptySet();
+                if (rawSubscribedBe != null && rawSubscribedBe.length > 0) {
+                    subscribedBlockEntities = new HashSet<>(rawSubscribedBe.length);
+                    for (String id : rawSubscribedBe) {
+                        if (id != null && !id.isEmpty()) {
+                            subscribedBlockEntities.add(id);
+                        }
+                    }
+                }
                 for (BlockChangeEntry c : changes) {
                     int rx = c.pos().getX() - min.getX();
                     int ry = c.pos().getY() - min.getY();
                     int rz = c.pos().getZ() - min.getZ();
                     boolean hasEntity = false;
 
-                    if (c.state().hasBlockEntity()) {
+                    if (c.state().hasBlockEntity() && !subscribedBlockEntities.isEmpty()) {
                         net.minecraft.world.level.block.entity.BlockEntity be = currentLevel.getBlockEntity(c.pos());
                         if (be != null) {
-                            String json = VersionCompat.level().serializeBlockEntityJson(be);
-                            if (json != null && !json.isEmpty()) {
+                            byte[] nbt = VersionCompat.level().serializeBlockEntityNbt(currentLevel, be, subscribedBlockEntities);
+                            if (nbt != null && nbt.length > 0) {
                                 hasEntity = true;
                                 trackedEntityPositions.add(c.pos().immutable());
                                 entityCoordsList.add(rx);
                                 entityCoordsList.add(ry);
                                 entityCoordsList.add(rz);
-                                entityJsonsList.add(json);
+                                entityPayloadsList.add(nbt);
                             }
                         }
                     }
@@ -201,19 +213,19 @@ final class BaselineAndDeltaStreamer {
                         entityCoordsList.add(rx);
                         entityCoordsList.add(ry);
                         entityCoordsList.add(rz);
-                        entityJsonsList.add(null);
+                        entityPayloadsList.add(null);
                     }
                 }
             }
 
-            int numEntities = entityJsonsList.size();
+            int numEntities = entityPayloadsList.size();
             int[] entityCoords = new int[numEntities * 3];
             for (int i = 0; i < entityCoords.length; i++) {
                 entityCoords[i] = entityCoordsList.get(i);
             }
-            String[] entityJsons = entityJsonsList.toArray(new String[0]);
+            byte[][] entityPayloads = entityPayloadsList.toArray(new byte[0][]);
 
-            NativeSync.nativeServerSubmitDeltas(handle, relCoords, stateStrings, entityCoords, entityJsons);
+            NativeSync.nativeServerSubmitDeltas(handle, relCoords, stateStrings, entityCoords, entityPayloads);
             return true;
         } catch (Exception e) {
             Yefira.LOGGER.error("Error submitting delta update to native server", e);

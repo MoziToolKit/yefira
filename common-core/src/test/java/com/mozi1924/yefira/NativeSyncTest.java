@@ -58,7 +58,7 @@ public class NativeSyncTest {
                     "minecraft:overworld",
                     states, statePalette,
                     biomes, biomePalette,
-                    new int[0], new String[0]
+                    new int[0], new byte[0][]
             );
             assertTrue(success, "Baseline submission must succeed");
 
@@ -70,7 +70,7 @@ public class NativeSyncTest {
                     relCoords,
                     stateStrings,
                     new int[0],
-                    new String[0]
+                    new byte[0][]
             );
 
             // 5. Clear selection

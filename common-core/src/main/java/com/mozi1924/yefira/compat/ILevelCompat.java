@@ -53,9 +53,15 @@ public interface ILevelCompat {
     String[] getSectionQuartBiomes(Level level, int secX, int secY, int secZ);
 
     /**
-     * Serializes a BlockEntity to JSON if supported (e.g. decorated pot), or returns null.
+     * Serializes a BlockEntity to raw uncompressed Minecraft NBT bytes ({@code NbtIo.write}
+     * format over {@code be.saveWithId(...)}) if its registry type ID is in
+     * {@code subscribedBlockEntityIds}, or returns {@code null} otherwise.
      */
-    default String serializeBlockEntityJson(net.minecraft.world.level.block.entity.BlockEntity be) {
+    default byte[] serializeBlockEntityNbt(
+            Level level,
+            net.minecraft.world.level.block.entity.BlockEntity be,
+            java.util.Set<String> subscribedBlockEntityIds
+    ) {
         return null;
     }
 

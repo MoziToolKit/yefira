@@ -20,9 +20,9 @@ public class WebSocketIntegrationTest {
     private static final int TEST_PORT = 18765;
     private static final String TEST_HOST = "127.0.0.1";
 
-    // Live Sync Protocol v5 mock client wire constants
+    // Live Sync Protocol v7 mock client wire constants
     private static final byte[] MAGIC = new byte[]{(byte) 0x4D, (byte) 0x54};
-    private static final byte PROTOCOL_VERSION = 0x06;
+    private static final byte PROTOCOL_VERSION = 0x07;
     private static final byte OPCODE_HELLO = 0x01;
     private static final byte OPCODE_WELCOME = 0x02;
     private static final byte OPCODE_PING = 0x0E;
@@ -34,7 +34,7 @@ public class WebSocketIntegrationTest {
     private static byte[] helloBytes(String token) {
         byte[] auth = token == null ? new byte[0] : token.getBytes(java.nio.charset.StandardCharsets.UTF_8);
         byte[] dim = "minecraft:overworld".getBytes(java.nio.charset.StandardCharsets.UTF_8);
-        ByteBuffer buf = ByteBuffer.allocate(4 + 2 + 2 + 4 + 4 + 16 + 8 + 8 + 24 + 8 + 2 + auth.length + 2 + dim.length + 2);
+        ByteBuffer buf = ByteBuffer.allocate(4 + 2 + 2 + 4 + 4 + 16 + 8 + 8 + 24 + 8 + 2 + auth.length + 2 + dim.length + 2 + 2);
         buf.order(ByteOrder.LITTLE_ENDIAN);
         buf.put(MAGIC);
         buf.put(PROTOCOL_VERSION);
@@ -53,6 +53,7 @@ public class WebSocketIntegrationTest {
         buf.putShort((short) dim.length);
         buf.put(dim);
         buf.putShort((short) 0); // supported_entities count = 0
+        buf.putShort((short) 0); // supported_block_entities count = 0
         return buf.array();
     }
 

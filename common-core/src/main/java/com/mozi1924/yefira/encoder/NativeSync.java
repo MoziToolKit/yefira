@@ -231,18 +231,19 @@ public final class NativeSync {
             int[] rawBiomes,
             String[] biomePalette,
             int[] entityCoords,
-            String[] entityPayloads
+            byte[][] entityPayloads
     );
     public static native void nativeServerSubmitDeltas(
             long handle,
             int[] relCoords,
             String[] stateStrings,
             int[] entityCoords,
-            String[] entityPayloads
+            byte[][] entityPayloads
     );
     public static native void nativeServerBroadcastPacket(long handle, byte[] data);
     public static native ServerEvent[] nativeServerPollEvents(long handle);
     public static native String[] nativeServerGetSubscribedEntities(long handle);
+    public static native String[] nativeServerGetSubscribedBlockEntities(long handle);
     public static native boolean nativeServerPublishBaselineStaticEntities(
             long handle,
             long clientId,
