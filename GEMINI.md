@@ -23,9 +23,9 @@
 - 世界体素状态、选区边界（SelectionBox）有效性、区块加载状态与变化检测**以 Minecraft 服务端为唯一事实源**。
 - 采用 `CanonicalVoxelScanner`、`BlockEntitySerializer` 与 `NativeSync`（调用 Rust 原生 `xxHash64`）进行 3D 空间扫描、方块实体 JSON 规范化与哈希指纹计算，确保客户端与服务端的体素及方块实体状态具备自愈校验能力。
 
-### 规则 2：协议对齐原则 (Protocol v5 Compliance)
-- 所有 WebSocket 帧调度、握手流程（`HELLO` / `WELCOME`，含 `supported_entities` 订阅协商）、二进制体素基线/增量、稀疏方块实体流（`0x11` `BaselineBlockEntities` / `0x12` `DeltaBlockEntity`）与静态实体流（`0x13` `BaselineStaticEntities` / `0x14` `DeltaStaticEntities`）必须严格对齐 **Live Sync Protocol v5 (`0x05`)**。
-- `NativeSync.java` 的 JNI 方法签名、事件码（`EVENT_CLIENT_CONNECTED`..`EVENT_WARNING`）与 `WebSocketIntegrationTest.java` 的线协议常量（`PROTOCOL_VERSION = 0x05`）必须与 `../libmozitoolkit/bindings/mtk-jni/` 和 `../libmozitoolkit/crates/mtk-sync/` 保持严格同步；严禁在未同步更新协议规范及各端实现的情况下擅自变动数据包格式与操作码。
+### 规则 2：协议对齐原则 (Protocol v6 Compliance)
+- 所有 WebSocket 帧调度、握手流程（`HELLO` / `WELCOME`，含 `supported_entities` 订阅协商）、二进制体素基线/增量、稀疏方块实体流（`0x11` `BaselineBlockEntities` / `0x12` `DeltaBlockEntity`）、静态实体流（`0x13` `BaselineStaticEntities` / `0x14` `DeltaStaticEntities`）与已填地图色彩流（`0x15` `MapData`）必须严格对齐 **Live Sync Protocol v6 (`0x06`)**。
+- `NativeSync.java` 的 JNI 方法签名、事件码（`EVENT_CLIENT_CONNECTED`..`EVENT_WARNING`）与 `WebSocketIntegrationTest.java` 的线协议常量（`PROTOCOL_VERSION = 0x06`）必须与 `../libmozitoolkit/bindings/mtk-jni/` 和 `../libmozitoolkit/crates/mtk-sync/` 保持严格同步；严禁在未同步更新协议规范及各端实现的情况下擅自变动数据包格式与操作码。
 
 ### 规则 3：跨版本解耦与架构分代隔离 (Multi-Version Separation)
 - **纯核心层共享**：`common-core` 必须保持无具体版本依赖，所有通用通信管理（`network/`）、选区几何数学（`selection/`）、配置项（`config/`）、Native JNI 桥接与状态序列化（`encoder/`）均在此实现。

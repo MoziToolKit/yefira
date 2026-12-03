@@ -22,7 +22,7 @@ public class WebSocketIntegrationTest {
 
     // Live Sync Protocol v5 mock client wire constants
     private static final byte[] MAGIC = new byte[]{(byte) 0x4D, (byte) 0x54};
-    private static final byte PROTOCOL_VERSION = 0x05;
+    private static final byte PROTOCOL_VERSION = 0x06;
     private static final byte OPCODE_HELLO = 0x01;
     private static final byte OPCODE_WELCOME = 0x02;
     private static final byte OPCODE_PING = 0x0E;

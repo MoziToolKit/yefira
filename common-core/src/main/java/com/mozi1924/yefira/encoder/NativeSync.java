@@ -255,6 +255,13 @@ public final class NativeSync {
             byte[][] upsertNbtPayloads,
             String[] removalUuids
     );
+    public static native int[] nativeServerGetReferencedMapIds(long handle);
+    public static native int nativeServerPublishMapData(
+            long handle,
+            long clientId,
+            int[] mapIds,
+            byte[][] colorsPayloads
+    );
 
     private NativeSync() {}
 }

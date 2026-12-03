@@ -72,4 +72,13 @@ public interface ILevelCompat {
         return java.util.Collections.emptyList();
     }
 
+    /**
+     * Reads the raw 128x128 (16,384-byte) vanilla MapColor index array for {@code mapId}
+     * from the active {@link Level} (works on both {@code ServerLevel} and {@code ClientLevel}),
+     * or returns {@code null} if the map is not loaded in memory.
+     */
+    default byte[] getFilledMapColors(Level level, int mapId) {
+        return null;
+    }
+
 }

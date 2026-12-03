@@ -609,6 +609,17 @@ public class WebSocketServerManager implements SelectionManager.SelectionChangeL
                 );
                 trackedStaticEntities.clear();
                 trackedStaticEntities.putAll(nextTracked);
+
+                int[] refMapIds = NativeSync.nativeServerGetReferencedMapIds(serverHandle);
+                if (refMapIds != null && refMapIds.length > 0) {
+                    long handleSnapshot = serverHandle;
+                    Runnable mapTask = () -> publishReferencedMaps(level, handleSnapshot, clientId, refMapIds);
+                    if (clientLevel) {
+                        ClientThread.executeChecked(mapTask);
+                    } else {
+                        ServerThread.executeChecked(mapTask);
+                    }
+                }
             }
         } catch (Exception e) {
             Yefira.LOGGER.error("Failed to stream baseline for client " + clientId, e);
@@ -678,8 +689,39 @@ public class WebSocketServerManager implements SelectionManager.SelectionChangeL
                         removalUuids.toArray(new String[0])
                 );
             }
+
+            int[] refMapIds = NativeSync.nativeServerGetReferencedMapIds(handle);
+            if (refMapIds != null && refMapIds.length > 0) {
+                publishReferencedMaps(level, handle, 0L, refMapIds);
+            }
         } catch (Exception e) {
             Yefira.LOGGER.error("Error polling static entity deltas", e);
+        }
+    }
+
+    private void publishReferencedMaps(Level level, long handle, long clientId, int[] refMapIds) {
+        if (handle == 0 || !isRunning() || level == null || refMapIds == null || refMapIds.length == 0) {
+            return;
+        }
+        try {
+            int[] ids = new int[refMapIds.length];
+            byte[][] payloads = new byte[refMapIds.length][];
+            int count = 0;
+            for (int mapId : refMapIds) {
+                byte[] colors = VersionCompat.level().getFilledMapColors(level, mapId);
+                if (colors != null && colors.length == 16384) {
+                    ids[count] = mapId;
+                    payloads[count] = colors;
+                    count++;
+                }
+            }
+            if (count > 0) {
+                int[] sendIds = count == ids.length ? ids : Arrays.copyOf(ids, count);
+                byte[][] sendPayloads = count == payloads.length ? payloads : Arrays.copyOf(payloads, count);
+                NativeSync.nativeServerPublishMapData(handle, clientId, sendIds, sendPayloads);
+            }
+        } catch (Exception e) {
+            Yefira.LOGGER.error("Error publishing filled map data", e);
         }
     }
 

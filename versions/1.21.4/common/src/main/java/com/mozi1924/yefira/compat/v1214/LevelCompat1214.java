@@ -202,6 +202,19 @@ public class LevelCompat1214 implements ILevelCompat {
         return out;
     }
 
+    @Override
+    public byte[] getFilledMapColors(Level level, int mapId) {
+        if (level == null) {
+            return null;
+        }
+        net.minecraft.world.level.saveddata.maps.MapItemSavedData data =
+                level.getMapData(new net.minecraft.world.level.saveddata.maps.MapId(mapId));
+        if (data == null || data.colors == null || data.colors.length != 16384) {
+            return null;
+        }
+        return data.colors.clone();
+    }
+
     private static String getItemKey(java.util.Optional<net.minecraft.world.item.Item> opt) {
         if (opt != null && opt.isPresent()) {
             net.minecraft.world.item.Item item = opt.get();
