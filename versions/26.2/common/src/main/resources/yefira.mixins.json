@@ -5,6 +5,8 @@
 	"refmap": "yefira-refmap.json",
 	"mixins": [
 		"LevelChunkMixin",
+		"LevelMixin",
+		"ServerLevelMixin",
 		"ShelfBlockEntityMixin"
 	],
 	"injectors": {

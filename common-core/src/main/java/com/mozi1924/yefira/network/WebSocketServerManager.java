@@ -41,6 +41,8 @@ public class WebSocketServerManager implements SelectionManager.SelectionChangeL
 
     private final BaselineAndDeltaStreamer baselineAndDeltaStreamer = new BaselineAndDeltaStreamer();
     private final StaticEntitySyncTracker staticEntitySyncTracker = new StaticEntitySyncTracker();
+    private volatile Set<String> lastSubscribedEntities = Collections.emptySet();
+    private volatile Set<String> lastSubscribedBlockEntities = Collections.emptySet();
 
     public static WebSocketServerManager getInstance() {
         return INSTANCE;
@@ -504,6 +506,9 @@ public class WebSocketServerManager implements SelectionManager.SelectionChangeL
                 set.add(id);
             }
         }
+        if (!set.isEmpty()) {
+            lastSubscribedEntities = Collections.unmodifiableSet(set);
+        }
         return set;
     }
 
@@ -521,6 +526,9 @@ public class WebSocketServerManager implements SelectionManager.SelectionChangeL
             if (id != null && !id.isEmpty()) {
                 set.add(id);
             }
+        }
+        if (!set.isEmpty()) {
+            lastSubscribedBlockEntities = Collections.unmodifiableSet(set);
         }
         return set;
     }
@@ -544,10 +552,19 @@ public class WebSocketServerManager implements SelectionManager.SelectionChangeL
      */
     public void pollStaticEntityDeltas() {
         long handle = serverHandle;
-        if (handle == 0 || !isRunning() || getConnectedCount() == 0) {
+        if (handle == 0 || !isRunning()) {
             return;
         }
         SelectionManager selMgr = SelectionManager.getInstance();
+        if (getConnectedCount() == 0) {
+            staticEntitySyncTracker.pollOfflineInvalidation(
+                    handle,
+                    lastSubscribedEntities,
+                    selMgr.getCurrentSelection(),
+                    selMgr.getCurrentLevel()
+            );
+            return;
+        }
         staticEntitySyncTracker.pollDeltas(
                 handle,
                 getSubscribedEntities(),
@@ -558,8 +575,46 @@ public class WebSocketServerManager implements SelectionManager.SelectionChangeL
     }
 
     public void queueDeltaUpdate(SelectionBox selection, BlockChangeEntry change) {
-        if (serverHandle == 0 || !isRunning() || getConnectedCount() == 0) return;
+        long handle = serverHandle;
+        if (handle == 0 || !isRunning()) return;
+        if (getConnectedCount() == 0) {
+            NativeSync.nativeServerInvalidateStateHash(handle);
+            return;
+        }
         baselineAndDeltaStreamer.queueDeltaUpdate(selection, change);
+    }
+
+    /**
+     * Called from Level/ServerLevel mixins when a BlockEntity's NBT is marked dirty or synced
+     * (e.g. sign edit, banner change, or modded ShowBlockEntity mutation) without a BlockState change.
+     */
+    public void onBlockEntityMutated(Level level, net.minecraft.core.BlockPos pos) {
+        long handle = serverHandle;
+        if (handle == 0 || !isRunning() || level == null || level.isClientSide() || pos == null) {
+            return;
+        }
+        SelectionManager selectionManager = SelectionManager.getInstance();
+        if (!selectionManager.hasSelection()) {
+            return;
+        }
+        SelectionBox selection = selectionManager.getCurrentSelection();
+        if (selection == null
+                || selectionManager.getDimension() == null
+                || !level.dimension().equals(selectionManager.getDimension())
+                || !selection.contains(pos)) {
+            return;
+        }
+        if (getConnectedCount() > 0) {
+            baselineAndDeltaStreamer.queueBlockEntityMutation(selection, pos);
+            return;
+        }
+        Set<String> lastBe = lastSubscribedBlockEntities;
+        if (!lastBe.isEmpty() && NativeSync.nativeServerHasValidStateHash(handle)) {
+            net.minecraft.world.level.block.entity.BlockEntity be = level.getBlockEntity(pos);
+            if (be != null && VersionCompat.level().serializeBlockEntityNbt(level, be, lastBe) != null) {
+                NativeSync.nativeServerInvalidateStateHash(handle);
+            }
+        }
     }
 
     public void flushQueuedDeltaUpdates() {

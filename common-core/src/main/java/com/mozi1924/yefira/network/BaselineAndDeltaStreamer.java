@@ -32,8 +32,9 @@ final class BaselineAndDeltaStreamer {
             TimeUnit.MILLISECONDS.toSeconds(CanonicalVoxelScanner.DEFAULT_MAX_SCAN_MILLIS) + 10L;
 
     private final Map<BlockPos, BlockChangeEntry> pendingDeltaChanges = new LinkedHashMap<>();
+    private final Set<BlockPos> pendingBlockEntityMutations = new LinkedHashSet<>();
     private SelectionBox pendingDeltaSelection;
-    private final Set<BlockPos> trackedEntityPositions = Collections.newSetFromMap(new ConcurrentHashMap<>());
+    private final Map<BlockPos, byte[]> trackedBlockEntityNbts = new ConcurrentHashMap<>();
 
     void streamBaseline(
             long handle,
@@ -90,12 +91,33 @@ final class BaselineAndDeltaStreamer {
             int numEntities = scan.entities != null ? scan.entities.size() : 0;
             int[] entityCoords = new int[numEntities * 3];
             byte[][] entityPayloads = new byte[numEntities][];
+            Map<BlockPos, byte[]> baselineBlockEntityNbts = new HashMap<>(numEntities);
             for (int i = 0; i < numEntities; i++) {
                 EntityEntry ee = scan.entities.get(i);
                 entityCoords[i * 3] = ee.relX();
                 entityCoords[i * 3 + 1] = ee.relY();
                 entityCoords[i * 3 + 2] = ee.relZ();
                 entityPayloads[i] = ee.payload();
+                if (ee.payload() != null && ee.payload().length > 0) {
+                    BlockPos worldPos = new BlockPos(
+                            scan.minPos.getX() + ee.relX(),
+                            scan.minPos.getY() + ee.relY(),
+                            scan.minPos.getZ() + ee.relZ()
+                    );
+                    baselineBlockEntityNbts.put(worldPos, ee.payload());
+                }
+            }
+            trackedBlockEntityNbts.clear();
+            trackedBlockEntityNbts.putAll(baselineBlockEntityNbts);
+
+            List<StaticEntitySnapshot> staticList = combined.staticEntities();
+            int numStatic = staticList != null ? staticList.size() : 0;
+            String[] staticUuids = new String[numStatic];
+            byte[][] staticNbts = new byte[numStatic][];
+            for (int i = 0; i < numStatic; i++) {
+                StaticEntitySnapshot snap = staticList.get(i);
+                staticUuids[i] = snap.uuid();
+                staticNbts[i] = snap.nbtBytes();
             }
 
             NativeSync.nativeServerSubmitBaseline(
@@ -109,16 +131,18 @@ final class BaselineAndDeltaStreamer {
                     scan.biomeIndices,
                     scan.biomePalette.toArray(new String[0]),
                     entityCoords,
-                    entityPayloads
+                    entityPayloads,
+                    staticUuids,
+                    staticNbts
             );
 
             if (!subscribed.isEmpty()) {
-                staticTracker.publishBaseline(
+                staticTracker.recordBaselineAndPublishMaps(
                         handle,
                         clientId,
                         level,
                         clientLevel,
-                        combined.staticEntities(),
+                        staticList,
                         isRunning
                 );
             }
@@ -131,6 +155,7 @@ final class BaselineAndDeltaStreamer {
         synchronized (pendingDeltaChanges) {
             if (pendingDeltaSelection != null && !sameBounds(pendingDeltaSelection, selection)) {
                 pendingDeltaChanges.clear();
+                pendingBlockEntityMutations.clear();
             }
             pendingDeltaSelection = selection;
             pendingDeltaChanges.put(change.pos().immutable(), change);
@@ -140,30 +165,64 @@ final class BaselineAndDeltaStreamer {
         }
     }
 
+    void queueBlockEntityMutation(SelectionBox selection, BlockPos pos) {
+        synchronized (pendingDeltaChanges) {
+            if (pendingDeltaSelection != null && !sameBounds(pendingDeltaSelection, selection)) {
+                pendingDeltaChanges.clear();
+                pendingBlockEntityMutations.clear();
+            }
+            pendingDeltaSelection = selection;
+            pendingBlockEntityMutations.add(pos.immutable());
+            if (pendingBlockEntityMutations.size() > MAX_PENDING_DELTA_CHANGES) {
+                pendingBlockEntityMutations.clear();
+            }
+        }
+    }
+
     void flushQueuedDeltaUpdates(long handle) {
         List<BlockChangeEntry> changes;
+        List<BlockPos> beMutations;
         SelectionBox selection;
         synchronized (pendingDeltaChanges) {
-            if (pendingDeltaChanges.isEmpty() || pendingDeltaSelection == null) {
+            if ((pendingDeltaChanges.isEmpty() && pendingBlockEntityMutations.isEmpty())
+                    || pendingDeltaSelection == null) {
                 return;
             }
             selection = pendingDeltaSelection;
-            changes = new ArrayList<>(pendingDeltaChanges.values());
+            changes = pendingDeltaChanges.isEmpty()
+                    ? Collections.emptyList()
+                    : new ArrayList<>(pendingDeltaChanges.values());
+            beMutations = pendingBlockEntityMutations.isEmpty()
+                    ? Collections.emptyList()
+                    : new ArrayList<>(pendingBlockEntityMutations);
             pendingDeltaChanges.clear();
+            pendingBlockEntityMutations.clear();
             pendingDeltaSelection = null;
         }
-        broadcastDeltaUpdate(handle, selection, changes);
+        broadcastDeltaUpdate(handle, selection, changes, beMutations);
     }
 
     boolean broadcastDeltaUpdate(long handle, SelectionBox selection, List<BlockChangeEntry> changes) {
-        if (changes == null || changes.isEmpty()) {
+        return broadcastDeltaUpdate(handle, selection, changes, Collections.emptyList());
+    }
+
+    boolean broadcastDeltaUpdate(
+            long handle,
+            SelectionBox selection,
+            List<BlockChangeEntry> changes,
+            List<BlockPos> blockEntityMutations
+    ) {
+        boolean hasBlockChanges = changes != null && !changes.isEmpty();
+        boolean hasBeMutations = blockEntityMutations != null && !blockEntityMutations.isEmpty();
+        if (!hasBlockChanges && !hasBeMutations) {
             return true;
         }
         try {
             BlockPos min = selection.getMin();
-            int numChanges = changes.size();
+            int numChanges = hasBlockChanges ? changes.size() : 0;
             int[] relCoords = new int[numChanges * 3];
             String[] stateStrings = new String[numChanges];
+            Set<BlockPos> processedBePositions = hasBlockChanges ? new HashSet<>(numChanges) : Collections.emptySet();
 
             for (int i = 0; i < numChanges; i++) {
                 BlockChangeEntry c = changes.get(i);
@@ -171,6 +230,7 @@ final class BaselineAndDeltaStreamer {
                 relCoords[i * 3 + 1] = c.pos().getY() - min.getY();
                 relCoords[i * 3 + 2] = c.pos().getZ() - min.getZ();
                 stateStrings[i] = CanonicalVoxelScanner.normalizeCanonicalBlockState(c.state());
+                processedBePositions.add(c.pos());
             }
 
             Level currentLevel = SelectionManager.getInstance().getCurrentLevel();
@@ -188,34 +248,70 @@ final class BaselineAndDeltaStreamer {
                         }
                     }
                 }
-                for (BlockChangeEntry c : changes) {
-                    int rx = c.pos().getX() - min.getX();
-                    int ry = c.pos().getY() - min.getY();
-                    int rz = c.pos().getZ() - min.getZ();
-                    boolean hasEntity = false;
+                if (hasBlockChanges) {
+                    for (BlockChangeEntry c : changes) {
+                        int rx = c.pos().getX() - min.getX();
+                        int ry = c.pos().getY() - min.getY();
+                        int rz = c.pos().getZ() - min.getZ();
+                        boolean hasEntity = false;
 
-                    if (c.state().hasBlockEntity() && !subscribedBlockEntities.isEmpty()) {
-                        net.minecraft.world.level.block.entity.BlockEntity be = currentLevel.getBlockEntity(c.pos());
-                        if (be != null) {
-                            byte[] nbt = VersionCompat.level().serializeBlockEntityNbt(currentLevel, be, subscribedBlockEntities);
-                            if (nbt != null && nbt.length > 0) {
-                                hasEntity = true;
-                                trackedEntityPositions.add(c.pos().immutable());
+                        if (c.state().hasBlockEntity() && !subscribedBlockEntities.isEmpty()) {
+                            net.minecraft.world.level.block.entity.BlockEntity be = currentLevel.getBlockEntity(c.pos());
+                            if (be != null) {
+                                byte[] nbt = VersionCompat.level().serializeBlockEntityNbt(currentLevel, be, subscribedBlockEntities);
+                                if (nbt != null && nbt.length > 0) {
+                                    hasEntity = true;
+                                    trackedBlockEntityNbts.put(c.pos().immutable(), nbt);
+                                    entityCoordsList.add(rx);
+                                    entityCoordsList.add(ry);
+                                    entityCoordsList.add(rz);
+                                    entityPayloadsList.add(nbt);
+                                }
+                            }
+                        }
+
+                        if (!hasEntity && trackedBlockEntityNbts.remove(c.pos()) != null) {
+                            entityCoordsList.add(rx);
+                            entityCoordsList.add(ry);
+                            entityCoordsList.add(rz);
+                            entityPayloadsList.add(null);
+                        }
+                    }
+                }
+
+                if (hasBeMutations && !subscribedBlockEntities.isEmpty()) {
+                    for (BlockPos pos : blockEntityMutations) {
+                        if (processedBePositions.contains(pos) || !selection.contains(pos)) {
+                            continue;
+                        }
+                        int rx = pos.getX() - min.getX();
+                        int ry = pos.getY() - min.getY();
+                        int rz = pos.getZ() - min.getZ();
+                        net.minecraft.world.level.block.entity.BlockEntity be = currentLevel.getBlockEntity(pos);
+                        byte[] nbt = be != null
+                                ? VersionCompat.level().serializeBlockEntityNbt(currentLevel, be, subscribedBlockEntities)
+                                : null;
+                        if (nbt != null && nbt.length > 0) {
+                            byte[] prev = trackedBlockEntityNbts.get(pos);
+                            if (prev == null || !Arrays.equals(prev, nbt)) {
+                                trackedBlockEntityNbts.put(pos.immutable(), nbt);
                                 entityCoordsList.add(rx);
                                 entityCoordsList.add(ry);
                                 entityCoordsList.add(rz);
                                 entityPayloadsList.add(nbt);
                             }
+                        } else if (trackedBlockEntityNbts.remove(pos) != null) {
+                            entityCoordsList.add(rx);
+                            entityCoordsList.add(ry);
+                            entityCoordsList.add(rz);
+                            entityPayloadsList.add(null);
                         }
                     }
-
-                    if (!hasEntity && trackedEntityPositions.remove(c.pos())) {
-                        entityCoordsList.add(rx);
-                        entityCoordsList.add(ry);
-                        entityCoordsList.add(rz);
-                        entityPayloadsList.add(null);
-                    }
                 }
+            }
+
+            if (numChanges == 0 && entityPayloadsList.isEmpty()) {
+                return true;
             }
 
             int numEntities = entityPayloadsList.size();
@@ -236,9 +332,10 @@ final class BaselineAndDeltaStreamer {
     void clear() {
         synchronized (pendingDeltaChanges) {
             pendingDeltaChanges.clear();
+            pendingBlockEntityMutations.clear();
             pendingDeltaSelection = null;
         }
-        trackedEntityPositions.clear();
+        trackedBlockEntityNbts.clear();
     }
 
     private static boolean sameBounds(SelectionBox a, SelectionBox b) {

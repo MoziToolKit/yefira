@@ -231,7 +231,9 @@ public final class NativeSync {
             int[] rawBiomes,
             String[] biomePalette,
             int[] entityCoords,
-            byte[][] entityPayloads
+            byte[][] entityPayloads,
+            String[] staticEntityUuids,
+            byte[][] staticEntityNbts
     );
     public static native void nativeServerSubmitDeltas(
             long handle,
@@ -244,12 +246,8 @@ public final class NativeSync {
     public static native ServerEvent[] nativeServerPollEvents(long handle);
     public static native String[] nativeServerGetSubscribedEntities(long handle);
     public static native String[] nativeServerGetSubscribedBlockEntities(long handle);
-    public static native boolean nativeServerPublishBaselineStaticEntities(
-            long handle,
-            long clientId,
-            String[] uuids,
-            byte[][] nbtPayloads
-    );
+    public static native void nativeServerInvalidateStateHash(long handle);
+    public static native boolean nativeServerHasValidStateHash(long handle);
     public static native boolean nativeServerPushStaticEntityDelta(
             long handle,
             String[] upsertUuids,

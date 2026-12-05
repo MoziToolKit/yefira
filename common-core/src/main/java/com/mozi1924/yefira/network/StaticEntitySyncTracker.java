@@ -22,12 +22,14 @@ import java.util.function.BooleanSupplier;
 final class StaticEntitySyncTracker {
 
     private static final int STATIC_ENTITY_POLL_INTERVAL_TICKS = 4;
+    private static final int OFFLINE_INVALIDATION_POLL_INTERVAL_TICKS = 20;
 
     private final Map<String, byte[]> trackedStaticEntities = new ConcurrentHashMap<>();
     private final Map<Integer, Long> trackedMapHashes = new ConcurrentHashMap<>();
     private int staticEntityPollTickCounter = 0;
+    private int offlinePollTickCounter = 0;
 
-    void publishBaseline(
+    void recordBaselineAndPublishMaps(
             long handle,
             long clientId,
             Level level,
@@ -36,21 +38,11 @@ final class StaticEntitySyncTracker {
             BooleanSupplier isRunning
     ) {
         int numStatic = staticEntities != null ? staticEntities.size() : 0;
-        String[] staticUuids = new String[numStatic];
-        byte[][] staticNbts = new byte[numStatic][];
         Map<String, byte[]> nextTracked = new HashMap<>(numStatic);
         for (int i = 0; i < numStatic; i++) {
             StaticEntitySnapshot snap = staticEntities.get(i);
-            staticUuids[i] = snap.uuid();
-            staticNbts[i] = snap.nbtBytes();
             nextTracked.put(snap.uuid(), snap.nbtBytes());
         }
-        NativeSync.nativeServerPublishBaselineStaticEntities(
-                handle,
-                clientId,
-                staticUuids,
-                staticNbts
-        );
         trackedStaticEntities.clear();
         trackedStaticEntities.putAll(nextTracked);
 
@@ -62,6 +54,49 @@ final class StaticEntitySyncTracker {
             } else {
                 ServerThread.executeChecked(mapTask);
             }
+        }
+    }
+
+    /**
+     * Lightweight offline invalidation check while no DCC clients are connected:
+     * if the server still holds a valid cached state_hash and any static entity in the selection
+     * was added, removed, or modified, invalidate the hash so the next reconnect performs a fresh
+     * baseline instead of a stale 0ms skip.
+     */
+    void pollOfflineInvalidation(
+            long handle,
+            Set<String> lastSubscribed,
+            SelectionBox selection,
+            Level level
+    ) {
+        if (handle == 0 || lastSubscribed == null || lastSubscribed.isEmpty()
+                || selection == null || level == null || level.isClientSide()) {
+            return;
+        }
+        if (++offlinePollTickCounter < OFFLINE_INVALIDATION_POLL_INTERVAL_TICKS) {
+            return;
+        }
+        offlinePollTickCounter = 0;
+
+        if (!NativeSync.nativeServerHasValidStateHash(handle)) {
+            return;
+        }
+
+        try {
+            List<StaticEntitySnapshot> current = VersionCompat.level().scanStaticEntities(level, selection, lastSubscribed);
+            if (current.size() != trackedStaticEntities.size()) {
+                NativeSync.nativeServerInvalidateStateHash(handle);
+                return;
+            }
+            for (StaticEntitySnapshot snap : current) {
+                byte[] prev = trackedStaticEntities.get(snap.uuid());
+                if (prev == null || !Arrays.equals(prev, snap.nbtBytes())) {
+                    NativeSync.nativeServerInvalidateStateHash(handle);
+                    return;
+                }
+            }
+        } catch (Exception e) {
+            Yefira.LOGGER.debug("Error checking offline static entity invalidation", e);
         }
     }
 

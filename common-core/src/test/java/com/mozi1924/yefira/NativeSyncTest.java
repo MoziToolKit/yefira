@@ -49,7 +49,7 @@ public class NativeSyncTest {
             int[] biomes = new int[]{0};
             String[] biomePalette = new String[]{"minecraft:plains"};
 
-            // 1. Submit baseline
+            // 1. Submit baseline (blocks + biomes + block entities + static entities)
             boolean success = NativeSync.nativeServerSubmitBaseline(
                     handle,
                     0L,
@@ -58,9 +58,15 @@ public class NativeSyncTest {
                     "minecraft:overworld",
                     states, statePalette,
                     biomes, biomePalette,
-                    new int[0], new byte[0][]
+                    new int[0], new byte[0][],
+                    new String[0], new byte[0][]
             );
             assertTrue(success, "Baseline submission must succeed");
+            assertTrue(NativeSync.nativeServerHasValidStateHash(handle), "Baseline must populate a valid state_hash");
+
+            // Explicit offline invalidation must clear state_hash
+            NativeSync.nativeServerInvalidateStateHash(handle);
+            assertFalse(NativeSync.nativeServerHasValidStateHash(handle), "Invalidation must clear state_hash");
 
             // 2. Submit deltas with dynamic palette additions
             int[] relCoords = new int[]{0, 0, 0, 1, 0, 0};
